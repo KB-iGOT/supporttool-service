@@ -56,8 +56,6 @@ export interface CourseCertificateActionsProps {
   moduleName?: string;
   /** Show as icon buttons only (compact mode) */
   compact?: boolean;
-  /** Content does not award certificates (e.g. Case Study) — hide all certificate actions */
-  certificateNotApplicable?: boolean;
 }
 
 const formatDate = (ts: number | string | undefined) => {
@@ -85,7 +83,6 @@ export const CourseCertificateActions: React.FC<CourseCertificateActionsProps> =
   completedOn,
   moduleName = 'users',
   compact = false,
-  certificateNotApplicable = false,
 }) => {
   const isCompleted = enrollStatus === 2;
 
@@ -250,8 +247,6 @@ export const CourseCertificateActions: React.FC<CourseCertificateActionsProps> =
   };
 
   // ---- Render ----
-
-  if (certificateNotApplicable) return null;
 
   return (
     <>

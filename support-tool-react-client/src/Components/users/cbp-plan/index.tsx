@@ -44,7 +44,6 @@ import Autocomplete from '@mui/material/Autocomplete';
 import Editor from '@monaco-editor/react';
 import { usersService } from '../../../services/users.service';
 import { CourseCertificateActions } from '../../common-components/CourseCertificateActions';
-import { isCaseStudyContent } from '../../../utils/certificateUtils';
 
 // ------- Types -------
 
@@ -432,7 +431,6 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ plan, index, userId, on
                               courseName={contentName}
                               enrollStatus={enroll.status}
                               issuedCertificates={enroll.issuedCertificates || []}
-                              certificateNotApplicable={isCaseStudyContent(content) || isCaseStudyContent(enroll)}
                               completedOn={enroll.completedOn}
                               compact
                             />
