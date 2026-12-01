@@ -12,6 +12,27 @@ const parseMaybeJson = (value: any): any => {
   }
 };
 
+const CASE_STUDY_PATTERN = /^case[\s_-]*study$/i;
+
+/**
+ * Case Study content does not award certificates, so certificate info and
+ * actions must not be shown for it even if the enrolment record carries
+ * `issuedCertificates`. Accepts either an enrolment (with `content`) or a
+ * content record, and checks both primaryCategory and courseCategory.
+ */
+export const isCaseStudyContent = (item: any): boolean => {
+  if (!item) return false;
+  const candidates = [
+    item.primaryCategory,
+    item.courseCategory,
+    item.content?.primaryCategory,
+    item.content?.courseCategory,
+  ];
+  return candidates.some(
+    (value) => typeof value === 'string' && CASE_STUDY_PATTERN.test(value.trim())
+  );
+};
+
 /**
  * External (CIOS / NULP etc.) enrolments come back from the v4 enrolment list
  * with the content record under `content`. That record is the CIOS document,

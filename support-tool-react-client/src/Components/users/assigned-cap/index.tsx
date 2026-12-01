@@ -32,6 +32,7 @@ import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
 import ContentCopyIcon from '@mui/icons-material/ContentCopy';
 import { usersService } from '../../../services/users.service';
 import { CourseCertificateActions } from '../../common-components/CourseCertificateActions';
+import { isCaseStudyContent } from '../../../utils/certificateUtils';
 
 // ------- Types -------
 
@@ -176,6 +177,7 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ content, index, enroll,
                         courseName={content.name || ''}
                         enrollStatus={enroll.status}
                         issuedCertificates={enroll.issuedCertificates || []}
+                        certificateNotApplicable={isCaseStudyContent(content) || isCaseStudyContent(enroll)}
                         completedOn={enroll.completedOn}
                       />
                     </Box>

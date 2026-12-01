@@ -44,6 +44,7 @@ import Autocomplete from '@mui/material/Autocomplete';
 import Editor from '@monaco-editor/react';
 import { usersService } from '../../../services/users.service';
 import { CourseCertificateActions } from '../../common-components/CourseCertificateActions';
+import { isCaseStudyContent } from '../../../utils/certificateUtils';
 
 // ------- Types -------
 
@@ -65,15 +66,59 @@ interface ContentItem {
   pkgVersion?: number;
   framework?: string;
   appIcon?: string;
+  mandatory?: boolean;
   [key: string]: any;
 }
 
-interface CBPlanItem {
+// Plan shape as returned by getCBPlanDictionaryForAdmin (cbplan/v4/admin/user/dictionary)
+interface DictionaryPlan {
+  planId: string;
+  name?: string;
   endDate: string;
-  isApar: boolean;
+  planType?: string | null;
+  contentList?: ContentItem[];
+  caLinkedId?: string | null;
+  createdByOrgId?: string | null;
+  createdByOrgName?: string | null;
+  createdByOrgLogo?: string | null;
+}
+
+interface DictionaryYearResult {
+  aparPlanCount?: number;
+  aparPlanList?: Record<string, DictionaryPlan>;
+  nonAparPlanCount?: number;
+  nonAparPlanList?: Record<string, DictionaryPlan>;
+}
+
+interface CBPlanItem extends Omit<DictionaryPlan, 'contentList'> {
   id: string;
+  isApar: boolean;
+  planYear: string;
   contentList: ContentItem[];
 }
+
+/** Flatten result[planYear].{apar,nonApar}PlanList into a single list of plans */
+const normalizeDictionaryResult = (result: Record<string, DictionaryYearResult> | undefined) => {
+  const items: CBPlanItem[] = [];
+  let count = 0;
+  if (!result || typeof result !== 'object') return { items, count };
+
+  Object.entries(result).forEach(([planYear, yearData]) => {
+    if (!yearData || typeof yearData !== 'object') return;
+    const toItems = (list: Record<string, DictionaryPlan> | undefined, isApar: boolean) =>
+      Object.values(list || {}).map((plan) => ({
+        ...plan,
+        id: plan.planId,
+        isApar,
+        planYear,
+        contentList: plan.contentList || [],
+      }));
+    items.push(...toItems(yearData.aparPlanList, true), ...toItems(yearData.nonAparPlanList, false));
+    count += (yearData.aparPlanCount || 0) + (yearData.nonAparPlanCount || 0);
+  });
+
+  return { items, count };
+};
 
 // ------- Constants -------
 
@@ -211,6 +256,17 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ plan, index, userId, on
           </IconButton>
         </TableCell>
         <TableCell>{index + 1}</TableCell>
+        <TableCell>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>
+            {plan.name || '—'}
+          </Typography>
+          {plan.createdByOrgName && (
+            <Typography variant="caption" color="text.secondary">
+              {plan.createdByOrgName}
+            </Typography>
+          )}
+        </TableCell>
+        <TableCell>{plan.planYear}</TableCell>
         <TableCell>{formatDate(plan.endDate)}</TableCell>
         <TableCell>
           <Chip
@@ -237,7 +293,7 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ plan, index, userId, on
         </TableCell>
       </TableRow>
       <TableRow>
-        <TableCell style={{ paddingBottom: 0, paddingTop: 0 }} colSpan={7}>
+        <TableCell style={{ paddingBottom: 0, paddingTop: 0 }} colSpan={9}>
           <Collapse in={open} timeout="auto" unmountOnExit>
             <Box sx={{ py: 2, px: 1 }}>
               {/* Top toolbar: copy-by-key + status filter buttons */}
@@ -317,6 +373,8 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ plan, index, userId, on
                   const enrollStatus = getEnrollStatus(enroll?.status);
                   const statusConf = STATUS_CONFIG[enrollStatus];
                   const progress: number = enroll?.completionPercentage ?? 0;
+                  // v4 dictionary contentList only has identifier + mandatory; fall back to enrollment name
+                  const contentName: string = content.name || enroll?.courseName || enroll?.content?.name || '';
 
                   return (
                     <Card
@@ -329,14 +387,17 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ plan, index, userId, on
                         <Box sx={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', mb: 1, gap: 1, flexWrap: 'wrap' }}>
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, flex: 1 }}>
                             <Typography variant="subtitle2" sx={{ fontWeight: 700, color: 'primary.main' }}>
-                              {content.name || 'Unnamed Content'}
+                              {contentName || content.identifier || 'Unnamed Content'}
                             </Typography>
-                            {content.name && (
+                            {contentName && (
                               <Tooltip title="Copy content name">
-                                <IconButton size="small" onClick={() => onCopy(content.name!, 'Content name')}>
+                                <IconButton size="small" onClick={() => onCopy(contentName, 'Content name')}>
                                   <ContentCopyIcon fontSize="inherit" />
                                 </IconButton>
                               </Tooltip>
+                            )}
+                            {content.mandatory && (
+                              <Chip label="Mandatory" size="small" color="error" variant="outlined" />
                             )}
                           </Box>
                           <Box sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
@@ -368,9 +429,10 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ plan, index, userId, on
                               userId={userId}
                               courseId={enroll.courseId || content.identifier || ''}
                               batchId={enroll.batchId || ''}
-                              courseName={content.name || ''}
+                              courseName={contentName}
                               enrollStatus={enroll.status}
                               issuedCertificates={enroll.issuedCertificates || []}
+                              certificateNotApplicable={isCaseStudyContent(content) || isCaseStudyContent(enroll)}
                               completedOn={enroll.completedOn}
                               compact
                             />
@@ -516,16 +578,17 @@ export const CBPlanPage: React.FC<CBPlanPageProps> = ({ userIdProp, emailProp, r
     }
   };
 
-  const contentItems: CBPlanItem[] = useMemo(() => {
-    return data?.result?.content || [];
-  }, [data]);
-
-  const totalCount: number = data?.result?.count || 0;
+  const { items: contentItems, count: totalCount } = useMemo(
+    () => normalizeDictionaryResult(data?.result),
+    [data]
+  );
 
   const filteredItems: CBPlanItem[] = useMemo(() => {
     if (!searchQuery.trim()) return contentItems;
     const query = searchQuery.toLowerCase().trim();
     return contentItems.filter((item) =>
+      item.name?.toLowerCase().includes(query) ||
+      item.id?.toLowerCase().includes(query) ||
       item.contentList?.some(
         (c) =>
           c.name?.toLowerCase().includes(query) ||
@@ -637,7 +700,7 @@ export const CBPlanPage: React.FC<CBPlanPageProps> = ({ userIdProp, emailProp, r
           <Box sx={{ mb: 2 }}>
             <TextField
               fullWidth
-              placeholder="Search by content name or identifier..."
+              placeholder="Search by plan name, plan ID, content name or identifier..."
               variant="outlined"
               size="small"
               value={searchQuery}
@@ -670,6 +733,8 @@ export const CBPlanPage: React.FC<CBPlanPageProps> = ({ userIdProp, emailProp, r
                     <TableRow>
                       <TableCell width={50} />
                       <TableCell width={60}>#</TableCell>
+                      <TableCell>Plan Name</TableCell>
+                      <TableCell>Plan Year</TableCell>
                       <TableCell>End Date</TableCell>
                       <TableCell>Is APAR</TableCell>
                       <TableCell>Content Count</TableCell>

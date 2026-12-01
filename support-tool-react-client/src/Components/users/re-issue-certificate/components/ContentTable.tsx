@@ -23,6 +23,7 @@ import DownloadIcon from '@mui/icons-material/Download';
 import SchoolIcon from '@mui/icons-material/School';
 import VisibilityIcon from '@mui/icons-material/Visibility';
 import { ContentEnrollment, ContentTableProps } from '../types';
+import { isCaseStudyContent } from '../../../../utils/certificateUtils';
 
 interface CollapsibleRowProps {
   enrollment: ContentEnrollment;
@@ -44,6 +45,9 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({
   canWrite = true
 }) => {
   const [open, setOpen] = useState(false);
+  // Case Study content does not award certificates — never surface them.
+  const isCaseStudy = isCaseStudyContent(enrollment);
+  const certificates = isCaseStudy ? [] : enrollment.issuedCertificates || [];
 
   return (
     <>
@@ -80,9 +84,11 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({
         <TableCell>{`${enrollment.completionPercentage}%`}</TableCell>
         <TableCell>{enrollment.completedOn ? formatDate(enrollment.completedOn) : 'N/A'}</TableCell>
         <TableCell>
-          {enrollment.issuedCertificates && enrollment.issuedCertificates.length > 0 ? (
+          {isCaseStudy ? (
+            <Chip label="Not Applicable" variant="outlined" size="small" />
+          ) : certificates.length > 0 ? (
             <Chip
-              label={`${enrollment.issuedCertificates.length} Issued`}
+              label={`${certificates.length} Issued`}
               color="primary"
               size="small"
               icon={<SchoolIcon />}
@@ -92,13 +98,13 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({
           )}
         </TableCell>
         <TableCell>
-          {enrollment.issuedCertificates && enrollment.issuedCertificates.length > 0 ? (
+          {certificates.length > 0 ? (
             <Box sx={{ display: 'flex', gap: 1 }}>
               <Button
                 variant="outlined"
                 size="small"
                 color="info"
-                onClick={() => handleOpenCertificateDialog(enrollment.issuedCertificates[0].identifier)}
+                onClick={() => handleOpenCertificateDialog(certificates[0].identifier)}
               >
                 View Certificate
               </Button>
@@ -164,7 +170,7 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({
                 </Grid>
                 <Grid item xs={6}>
                   <Typography variant="body2">
-                    <strong>Certificates Issued:</strong> {enrollment.issuedCertificates?.length || 0}
+                    <strong>Certificates Issued:</strong> {isCaseStudy ? 'Not applicable (Case Study)' : certificates.length}
                   </Typography>
                   <Typography variant="body2">
                     <strong>Added By:</strong> {enrollment?.addedBy || enrollment?.content?.contentPartner?.contentPartnerName}

@@ -31,7 +31,7 @@ UsersRoutes.route("/password/reset").post(userSession, resetUserPassword);
 UsersRoutes.route("/v1/groups").get(userSession, fetchGroups);
 UsersRoutes.route("/v1/cadre-config").get(userSession, fetchCadreData);
 UsersRoutes.route("/v1/master-languages").get(userSession, fetchMasterLanguages);
-UsersRoutes.route("/v1/cbplan").post(userSession, getCBPlan);
+UsersRoutes.route("/v4/cbplan").post(userSession, getCBPlan);
 UsersRoutes.route("/v2/assigned-cap").post(userSession, getAssignedCAP);
 UsersRoutes.route("/v2/cbplan/:planId").get(userSession, getCBPlanDetails);
 UsersRoutes.route("/enrollment/details/:userId").post(userSession, getEnrollmentDetails);

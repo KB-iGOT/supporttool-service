@@ -38,7 +38,7 @@ import RefreshIcon from '@mui/icons-material/Refresh';
 import SchoolIcon from '@mui/icons-material/School';
 import KeyboardArrowDownIcon from '@mui/icons-material/KeyboardArrowDown';
 import KeyboardArrowUpIcon from '@mui/icons-material/KeyboardArrowUp';
-import { normalizeExternalCourse, fitSvgForPreview } from '../../utils/certificateUtils';
+import { normalizeExternalCourse, fitSvgForPreview, isCaseStudyContent } from '../../utils/certificateUtils';
 import DownloadIcon from '@mui/icons-material/Download';
 import CodeIcon from '@mui/icons-material/Code';
 import ImageIcon from '@mui/icons-material/Image';
@@ -110,6 +110,9 @@ const ContentRow: React.FC<{
     onReissue: (e: ContentEnrollment) => void;
 }> = ({ enrollment, formatDate, getStatusLabel, onViewCertificate, onReissue }) => {
     const [open, setOpen] = useState(false);
+    // Case Study content does not award certificates — never surface them.
+    const isCaseStudy = isCaseStudyContent(enrollment);
+    const certificates = isCaseStudy ? [] : enrollment.issuedCertificates || [];
 
     return (
         <>
@@ -142,29 +145,35 @@ const ContentRow: React.FC<{
                 <TableCell>{enrollment.completionPercentage}%</TableCell>
                 <TableCell>{enrollment.completedOn ? formatDate(enrollment.completedOn) : '-'}</TableCell>
                 <TableCell>
-                    {enrollment.issuedCertificates?.length > 0 ? (
-                        <Chip label={`${enrollment.issuedCertificates.length} Issued`} size="small" color="primary" icon={<SchoolIcon />} />
+                    {isCaseStudy ? (
+                        <Chip label="Not Applicable" size="small" variant="outlined" />
+                    ) : certificates.length > 0 ? (
+                        <Chip label={`${certificates.length} Issued`} size="small" color="primary" icon={<SchoolIcon />} />
                     ) : (
                         <Chip label="None" size="small" variant="outlined" />
                     )}
                 </TableCell>
                 <TableCell>
-                    <Box display="flex" gap={0.5}>
-                        {enrollment.issuedCertificates?.length > 0 && (
-                            <Tooltip title="View Certificate">
-                                <IconButton size="small" color="primary" onClick={() => onViewCertificate(enrollment.issuedCertificates[0].identifier)}>
-                                    <VisibilityIcon fontSize="small" />
-                                </IconButton>
+                    {isCaseStudy ? (
+                        <Typography variant="body2" color="text.secondary">-</Typography>
+                    ) : (
+                        <Box display="flex" gap={0.5}>
+                            {certificates.length > 0 && (
+                                <Tooltip title="View Certificate">
+                                    <IconButton size="small" color="primary" onClick={() => onViewCertificate(certificates[0].identifier)}>
+                                        <VisibilityIcon fontSize="small" />
+                                    </IconButton>
+                                </Tooltip>
+                            )}
+                            <Tooltip title="Re-issue Certificate">
+                                <span>
+                                    <IconButton size="small" color="secondary" onClick={() => onReissue(enrollment)} disabled={enrollment.status !== 2}>
+                                        <RefreshIcon fontSize="small" />
+                                    </IconButton>
+                                </span>
                             </Tooltip>
-                        )}
-                        <Tooltip title="Re-issue Certificate">
-                            <span>
-                                <IconButton size="small" color="secondary" onClick={() => onReissue(enrollment)} disabled={enrollment.status !== 2}>
-                                    <RefreshIcon fontSize="small" />
-                                </IconButton>
-                            </span>
-                        </Tooltip>
-                    </Box>
+                        </Box>
+                    )}
                 </TableCell>
             </TableRow>
             <TableRow>
