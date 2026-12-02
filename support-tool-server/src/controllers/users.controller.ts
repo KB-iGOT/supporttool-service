@@ -846,34 +846,64 @@ export const getAdminAccessToken: RequestHandler = async (req: any, res: Respons
   }
 };
 
-// GET CBP PLAN
+// GET CBP PLAN (getCBPlanDictionaryForAdmin — CA/APAR admin API)
+// Response: result[planYear] = { aparPlanCount, aparPlanList, nonAparPlanCount, nonAparPlanList }
 export const getCBPlan: RequestHandler = async (req: any, res: Response) => {
-  const { userId, rootOrgId } = req.body;
+  const { userId, planYear } = req.body;
 
-  if (!rootOrgId) {
+  if (!userId) {
     res.status(400).json({
       responseCode: "CLIENT_ERROR",
-      responseMessage: "rootOrgId are required",
+      responseMessage: "userId is required",
     });
     return;
   }
-  
+
+  // planYear is optional — when omitted the API resolves the current plan year
+  const requestBody: Record<string, any> = { enrichment: true };
+  if (planYear) {
+    requestBody.planYear = planYear;
+  }
+
   try {
-    console.log('req.user.token', req.user);
-    const requestUserToken = await fetchAdminAccessToken();
-    console.log('requestUserToken', requestUserToken);
+    // Prefer the admin token; if the admin client credentials are rejected by Keycloak,
+    // fall back to the logged-in support user's session token.
+    let requestUserToken: string | undefined;
+    try {
+      requestUserToken = await fetchAdminAccessToken();
+    } catch (tokenError: any) {
+      logger.warn(
+        `Admin token unavailable for CBP plan (${tokenError?.response?.data?.error || tokenError?.message}); using session token`
+      );
+      requestUserToken = req.user?.token;
+    }
+
+    // CBPLAN_SERVICE_URL (e.g. http://localhost:7005 via port-forward) calls the cbplan
+    // service directly, bypassing Kong — per the contract's "Local" payload.
+    const cbPlanServiceUrl = process.env.CBPLAN_SERVICE_URL?.trim().replace(/\/+$/, "");
+    const url = cbPlanServiceUrl
+      ? `${cbPlanServiceUrl}/cbplan/v4/admin/user/dictionary/${userId}`
+      : `${process.env.KONG_API_URL}/api/cbplan/v4/admin/user/dictionary/${userId}`;
+
+    // Kong requires a user token; the direct service call does not
+    if (!requestUserToken && !cbPlanServiceUrl) {
+      res.status(401).json({
+        responseCode: "UNAUTHORIZED",
+        responseMessage: "No valid admin or session token available to fetch CBP plan",
+      });
+      return;
+    }
+
     const response = await axios({
-      method: "GET",
-      url: `${process.env.KONG_API_URL}/api/supportportal/cbplan/v2/admin/user/list/${userId}`,
-      headers: {
-        ...createApiHeaders(requestUserToken),
-        "x-authenticated-user-orgid": rootOrgId,
-      },
+      method: "POST",
+      url,
+      headers: createApiHeaders(requestUserToken),
+      data: { request: requestBody },
     });
 
     res.status(200).send(response.data);
   } catch (error) {
-    handleApiError(error, res, `Error fetching CBP plan for ${rootOrgId}`);
+    handleApiError(error, res, `Error fetching CBP plan for user ${userId}`);
   }
 };
 

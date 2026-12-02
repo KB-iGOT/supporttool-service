@@ -222,9 +222,9 @@ export const usersService = {
     const response = await apiClient.get(`/users/v1/master-languages`);
     return response.data;
   },
-  getCBPlan: async (userId: string, rootOrgId: string) => {
+  getCBPlan: async (userId: string, rootOrgId: string, planYear?: string) => {
     try {
-      const response = await apiClient.post(`/users/v1/cbplan`, { userId, rootOrgId });
+      const response = await apiClient.post(`/users/v4/cbplan`, { userId, rootOrgId, ...(planYear ? { planYear } : {}) });
       return response.data;
     } catch (error) {
       console.error("Error fetching CBP plan:", error);

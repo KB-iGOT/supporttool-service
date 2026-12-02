@@ -44,6 +44,10 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({
   canWrite = true
 }) => {
   const [open, setOpen] = useState(false);
+  // Case Study (primaryCategory "Course" + courseCategory "Case Study") — hide View Certificate
+  const isCaseStudy =
+    enrollment?.content?.primaryCategory === 'Course' &&
+    enrollment?.content?.courseCategory === 'Case Study';
 
   return (
     <>
@@ -94,14 +98,16 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({
         <TableCell>
           {enrollment.issuedCertificates && enrollment.issuedCertificates.length > 0 ? (
             <Box sx={{ display: 'flex', gap: 1 }}>
-              <Button
-                variant="outlined"
-                size="small"
-                color="info"
-                onClick={() => handleOpenCertificateDialog(enrollment.issuedCertificates[0].identifier)}
-              >
-                View Certificate
-              </Button>
+              {!isCaseStudy && (
+                <Button
+                  variant="outlined"
+                  size="small"
+                  color="info"
+                  onClick={() => handleOpenCertificateDialog(enrollment.issuedCertificates[0].identifier)}
+                >
+                  View Certificate
+                </Button>
+              )}
               {/* <Button
                 variant="outlined"
                 size="small"
