@@ -36,6 +36,7 @@ import competencyRoutes from "./routes/competency.routes";
 import TopicsRoutes from "./routes/topics.routes";
 import zohoRoutes from "./routes/zoho.routes";
 import OrgStoreUploadRoutes from "./routes/org-store-upload.routes";
+import { createOrgStoreUploadsTable } from "./controllers/org-store-upload.controller";
 import PlaylistRoutes from "./routes/playlist.routes";
 import AuroraRoutes from "./routes/aurora.routes";
 
@@ -201,11 +202,15 @@ const port = process.env.PORT || '5000';
 app.set('port', port);
 
 const server = http.createServer(app);
+// Node stops receiving a request after 5 minutes by default; a 500 MB org store
+// upload on a slow connection needs longer.
+server.requestTimeout = 30 * 60 * 1000;
 const startServer = async () => {
   try {
     // Wait for database connections
     await createTable();
     await createSessionsTable();
+    await createOrgStoreUploadsTable();
     await connectCassandra();
 
     // Start the server
