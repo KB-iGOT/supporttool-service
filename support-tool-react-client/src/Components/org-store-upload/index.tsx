@@ -1,24 +1,15 @@
-import React, { useState, useRef, useCallback } from "react";
+import React, { useState, useRef, useContext, useEffect } from "react";
 import {
   Alert,
-  Autocomplete,
-  Avatar,
   Box,
   Button,
   Card,
   CardContent,
   CircularProgress,
-  Grid,
   IconButton,
   LinearProgress,
-  List,
-  ListItemAvatar,
-  ListItemButton,
-  ListItemText,
   Paper,
   Snackbar,
-  Tab,
-  Tabs,
   TextField,
   Tooltip,
   Typography,
@@ -26,47 +17,70 @@ import {
 import CloudUploadIcon from "@mui/icons-material/CloudUpload";
 import CheckCircleOutlineIcon from "@mui/icons-material/CheckCircleOutline";
 import DeleteIcon from "@mui/icons-material/Delete";
-import PersonIcon from "@mui/icons-material/Person";
-import SearchIcon from "@mui/icons-material/Search";
-import ImageIcon from "@mui/icons-material/Image";
 import ContentCopyIcon from "@mui/icons-material/ContentCopy";
-import { orgStoreUploadService } from "../../services/org-store-upload.service";
-import { organisationService } from "../../services/organisations.service";
-import { usersService } from "../../services/users.service";
+import {
+  orgStoreUploadService,
+  OrgStoreAsset,
+} from "../../services/org-store-upload.service";
+import { AppContext } from "../../Context/AppContext";
+import { appContextType } from "../../types";
+import { FilePreview } from "./FilePreview";
+import { AssetLibrary, ExistingAssetNotice, sha256OfFile } from "./AssetLibrary";
+import { OrgOption, OrgPicker } from "./OrgPicker";
+
+/**
+ * Uploading for another organisation needs a Keycloak admin login on the
+ * server (token exchange), which is not available yet. Off until it is; the
+ * server refuses an orgId too unless ORG_STORE_OTHER_ORG_UPLOAD=true.
+ */
+const OTHER_ORG_UPLOAD_ENABLED = false;
+
+const MAX_DESCRIPTION_LENGTH = 1000;
+
+/** Must match MAX_UPLOAD_BYTES on the server. */
+const MAX_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB
+
+/** Progress while sending; at 100% the server is still passing the file to the org store. */
+const UploadProgress: React.FC<{ percent: number }> = ({ percent }) => (
+  <Box sx={{ mt: 2 }}>
+    <LinearProgress variant={percent < 100 ? "determinate" : "indeterminate"} value={percent} />
+    <Typography variant="caption" color="text.secondary">
+      {percent < 100
+        ? `Uploading… ${percent}%`
+        : "Upload received, saving to the org store… (large files can take a few minutes)"}
+    </Typography>
+  </Box>
+);
+
+/** Required text describing the asset; the asset library is searched by it. */
+const DescriptionField: React.FC<{
+  value: string;
+  onChange: (value: string) => void;
+  disabled?: boolean;
+}> = ({ value, onChange, disabled }) => (
+  <TextField
+    fullWidth
+    required
+    multiline
+    minRows={2}
+    label="Description"
+    placeholder="What is this file? e.g. Independence Day 2026 banner for the home page"
+    helperText={`Used to find this asset later in "Search Uploaded Assets". ${value.length}/${MAX_DESCRIPTION_LENGTH}`}
+    value={value}
+    disabled={disabled}
+    onChange={(e) => onChange(e.target.value.slice(0, MAX_DESCRIPTION_LENGTH))}
+    sx={{ mt: 2 }}
+  />
+);
+
+/** modules.url of this page; its role permissions decide who may upload. */
+const MODULE_URL = "/org-store-upload";
 
 // ─── Types ────────────────────────────────────────────────────────────────────
-
-interface OrgOption {
-  identifier: string;
-  orgName: string;
-  channel?: string;
-}
-
-interface MdoUser {
-  userId: string;
-  firstName?: string;
-  lastName?: string;
-  userName?: string;
-  email?: string;
-}
 
 interface UploadResult {
   [key: string]: any;
 }
-
-// ─── Tab panel ────────────────────────────────────────────────────────────────
-
-interface TabPanelProps {
-  children?: React.ReactNode;
-  index: number;
-  value: number;
-}
-
-const TabPanel: React.FC<TabPanelProps> = ({ children, value, index }) => (
-  <div role="tabpanel" hidden={value !== index}>
-    {value === index && <Box sx={{ pt: 3 }}>{children}</Box>}
-  </div>
-);
 
 // ─── File picker ──────────────────────────────────────────────────────────────
 
@@ -75,6 +89,7 @@ interface FilePickerProps {
   previewUrl: string | null;
   onFileSelect: (file: File) => void;
   onClear: () => void;
+  disabled?: boolean;
 }
 
 const FilePicker: React.FC<FilePickerProps> = ({
@@ -82,6 +97,7 @@ const FilePicker: React.FC<FilePickerProps> = ({
   previewUrl,
   onFileSelect,
   onClear,
+  disabled = false,
 }) => {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragging, setDragging] = useState(false);
@@ -89,12 +105,10 @@ const FilePicker: React.FC<FilePickerProps> = ({
   const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
+    if (disabled) return;
     const dropped = e.dataTransfer.files[0];
     if (dropped) onFileSelect(dropped);
   };
-
-  const isImage =
-    file && (file.type.startsWith("image/") || file.type === "image/svg+xml");
 
   return (
     <Box>
@@ -103,7 +117,8 @@ const FilePicker: React.FC<FilePickerProps> = ({
         sx={{
           p: 3,
           textAlign: "center",
-          cursor: "pointer",
+          cursor: disabled ? "not-allowed" : "pointer",
+          opacity: disabled ? 0.6 : 1,
           border: dragging ? "2px dashed #1976d2" : "2px dashed #ccc",
           backgroundColor: dragging ? "#e3f2fd" : "#fafafa",
           borderRadius: 2,
@@ -111,11 +126,13 @@ const FilePicker: React.FC<FilePickerProps> = ({
         }}
         onDragOver={(e) => {
           e.preventDefault();
-          setDragging(true);
+          if (!disabled) setDragging(true);
         }}
         onDragLeave={() => setDragging(false)}
         onDrop={handleDrop}
-        onClick={() => inputRef.current?.click()}
+        onClick={() => {
+          if (!disabled) inputRef.current?.click();
+        }}
       >
         <CloudUploadIcon
           sx={{ fontSize: 48, color: "text.secondary", mb: 1 }}
@@ -123,6 +140,11 @@ const FilePicker: React.FC<FilePickerProps> = ({
         <Typography variant="body1" color="text.secondary">
           {file ? file.name : "Drag & drop a file here, or click to select"}
         </Typography>
+        {!file && (
+          <Typography variant="caption" color="text.secondary">
+            Any file type (images, PDF, video, audio, HTML, documents…) up to 500 MB
+          </Typography>
+        )}
         {file && (
           <Typography variant="caption" color="text.secondary">
             {(file.size / 1024).toFixed(1)} KB · {file.type || "unknown type"}
@@ -132,15 +154,17 @@ const FilePicker: React.FC<FilePickerProps> = ({
           ref={inputRef}
           type="file"
           hidden
-          accept="image/*,application/pdf,video/mp4"
+          disabled={disabled}
           onChange={(e) => {
             const selected = e.target.files?.[0];
             if (selected) onFileSelect(selected);
+            // Allow picking the same file again after clearing it.
+            e.target.value = "";
           }}
         />
       </Paper>
 
-      {previewUrl && (
+      {previewUrl && file && (
         <Box sx={{ mt: 2 }}>
           <Box
             sx={{
@@ -157,34 +181,12 @@ const FilePicker: React.FC<FilePickerProps> = ({
               </IconButton>
             </Tooltip>
           </Box>
-          {isImage ? (
-            <Box
-              component="img"
-              src={previewUrl}
-              alt="preview"
-              sx={{
-                maxWidth: "100%",
-                maxHeight: 300,
-                borderRadius: 1,
-                border: "1px solid #e0e0e0",
-                display: "block",
-              }}
-            />
-          ) : (
-            <Box
-              sx={{
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                p: 2,
-                border: "1px solid #e0e0e0",
-                borderRadius: 1,
-              }}
-            >
-              <ImageIcon color="action" />
-              <Typography variant="body2">{file?.name}</Typography>
-            </Box>
-          )}
+          <FilePreview
+            src={previewUrl}
+            file={file}
+            fileName={file.name}
+            mimeType={file.type}
+          />
         </Box>
       )}
     </Box>
@@ -196,8 +198,11 @@ const FilePicker: React.FC<FilePickerProps> = ({
 const UploadResultDisplay: React.FC<{
   result: UploadResult;
   label?: string;
-}> = ({ result, label }) => {
+  fileName?: string;
+  mimeType?: string;
+}> = ({ result, label, fileName, mimeType }) => {
   const url = result?.result?.url || result?.url || "";
+  const [showRaw, setShowRaw] = useState(false);
   return (
     <Box sx={{ mt: 3 }}>
       <Alert severity="success" icon={<CheckCircleOutlineIcon />} sx={{ mb: 1 }}>
@@ -221,76 +226,52 @@ const UploadResultDisplay: React.FC<{
           </Tooltip>
         </Box>
       )}
-      <Box
-        component="pre"
-        sx={{
-          p: 1.5,
-          background: "#f5f5f5",
-          borderRadius: 1,
-          fontSize: "0.75rem",
-          overflowX: "auto",
-        }}
-      >
-        {JSON.stringify(result, null, 2)}
-      </Box>
+      {url && (
+        <Box sx={{ mt: 2 }}>
+          <Typography variant="subtitle2" sx={{ mb: 1 }}>
+            Uploaded asset preview
+          </Typography>
+          <FilePreview src={url} fileName={fileName || url} mimeType={mimeType} />
+        </Box>
+      )}
+      <Button size="small" sx={{ mt: 1 }} onClick={() => setShowRaw((v) => !v)}>
+        {showRaw ? "Hide raw response" : "Show raw response"}
+      </Button>
+      {showRaw && (
+        <Box
+          component="pre"
+          sx={{
+            p: 1.5,
+            background: "#f5f5f5",
+            borderRadius: 1,
+            fontSize: "0.75rem",
+            overflowX: "auto",
+          }}
+        >
+          {JSON.stringify(result, null, 2)}
+        </Box>
+      )}
     </Box>
   );
-};
-
-// ─── Step badge ───────────────────────────────────────────────────────────────
-
-const StepBadge: React.FC<{ step: number; active: boolean }> = ({
-  step,
-  active,
-}) => (
-  <Box
-    component="span"
-    sx={{
-      width: 24,
-      height: 24,
-      borderRadius: "50%",
-      bgcolor: active ? "primary.main" : "grey.400",
-      color: "#fff",
-      display: "inline-flex",
-      alignItems: "center",
-      justifyContent: "center",
-      fontSize: 12,
-      fontWeight: 700,
-    }}
-  >
-    {step}
-  </Box>
-);
-
-// ═══════════════════════════════════════════════════════════════════════════════
+};// ═══════════════════════════════════════════════════════════════════════════════
 // MAIN COMPONENT
 // ═══════════════════════════════════════════════════════════════════════════════
 
 export const OrgStoreUpload: React.FC = () => {
-  const [activeTab, setActiveTab] = useState(0);
+  const { checkPermissions, user } = useContext(AppContext) as appContextType;
+  const { canWrite } = checkPermissions(MODULE_URL);
+  // Bumped after every upload attempt so the asset library reloads.
+  const [assetsRefreshKey, setAssetsRefreshKey] = useState(0);
 
-  // ── KB Org state ──
-  const [kbFile, setKbFile] = useState<File | null>(null);
-  const [kbPreview, setKbPreview] = useState<string | null>(null);
-  const [kbUploading, setKbUploading] = useState(false);
-  const [kbResult, setKbResult] = useState<UploadResult | null>(null);
-
-  // ── Other Org state ──
-  const [orgSearch, setOrgSearch] = useState("");
-  const [orgOptions, setOrgOptions] = useState<OrgOption[]>([]);
-  const [orgLoading, setOrgLoading] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [preview, setPreview] = useState<string | null>(null);
+  const [uploading, setUploading] = useState(false);
+  const [progress, setProgress] = useState(0);
+  const [result, setResult] = useState<UploadResult | null>(null);
+  const [description, setDescription] = useState("");
+  const [existing, setExisting] = useState<OrgStoreAsset[]>([]);
+  // Empty: upload to the user's own org.
   const [selectedOrg, setSelectedOrg] = useState<OrgOption | null>(null);
-
-  const [mdoUsers, setMdoUsers] = useState<MdoUser[]>([]);
-  const [usersLoading, setUsersLoading] = useState(false);
-  const [selectedUser, setSelectedUser] = useState<MdoUser | null>(null);
-  const [selectedUserToken, setSelectedUserToken] = useState("");
-  const [tokenLoading, setTokenLoading] = useState(false);
-
-  const [otherFile, setOtherFile] = useState<File | null>(null);
-  const [otherPreview, setOtherPreview] = useState<string | null>(null);
-  const [otherUploading, setOtherUploading] = useState(false);
-  const [otherResult, setOtherResult] = useState<UploadResult | null>(null);
 
   // ── Snackbar ──
   const [snackbar, setSnackbar] = useState<{
@@ -306,171 +287,108 @@ export const OrgStoreUpload: React.FC = () => {
 
   // ─── File helpers ─────────────────────────────────────────────────────────
 
-  const buildPreview = (file: File): string => URL.createObjectURL(file);
+  // Release each object URL once it is replaced or the page unmounts.
+  useEffect(() => {
+    return () => {
+      if (preview) URL.revokeObjectURL(preview);
+    };
+  }, [preview]);
 
-  const handleKbFileSelect = (file: File) => {
-    setKbFile(file);
-    setKbPreview(buildPreview(file));
-    setKbResult(null);
+  // The file currently being checked, so a slow lookup for a file that has
+  // since been replaced cannot overwrite the newer result.
+  const latestCheck = useRef<File | null>(null);
+
+  /** Looks the file up by content hash; a match means it was already uploaded. */
+  const checkAlreadyUploaded = async (selected: File) => {
+    latestCheck.current = selected;
+    setExisting([]);
+    try {
+      const hash = await sha256OfFile(selected);
+      if (!hash) return;
+      const res = await orgStoreUploadService.findAssetsByHash(hash);
+      if (latestCheck.current === selected) setExisting(res.data || []);
+    } catch {
+      // The duplicate check is a convenience; never block the upload on it.
+    }
   };
 
-  const handleOtherFileSelect = (file: File) => {
-    setOtherFile(file);
-    setOtherPreview(buildPreview(file));
-    setOtherResult(null);
+  /** Rejects files over the limit before anything is sent. */
+  const isWithinSizeLimit = (selected: File) => {
+    if (selected.size <= MAX_UPLOAD_BYTES) return true;
+    showSnackbar(
+      `${selected.name} is ${(selected.size / (1024 * 1024)).toFixed(0)} MB. The maximum is ${
+        MAX_UPLOAD_BYTES / (1024 * 1024)
+      } MB.`,
+      "error"
+    );
+    return false;
   };
 
-  // ─── KB Org Upload ────────────────────────────────────────────────────────
+  const handleFileSelect = (selected: File) => {
+    if (!isWithinSizeLimit(selected)) return;
+    setFile(selected);
+    setPreview(URL.createObjectURL(selected));
+    setResult(null);
+    checkAlreadyUploaded(selected);
+  };
 
-  const handleKbUpload = async () => {
-    if (!kbFile) {
+  const clearFile = () => {
+    setFile(null);
+    setPreview(null);
+    setResult(null);
+    setExisting([]);
+    latestCheck.current = null;
+  };
+
+  // ─── Upload ───────────────────────────────────────────────────────────────
+
+  const handleUpload = async () => {
+    if (!canWrite) {
+      showSnackbar("You do not have write access to upload", "error");
+      return;
+    }
+    if (!file) {
       showSnackbar("Please select a file first", "error");
       return;
     }
-    setKbUploading(true);
-    setKbResult(null);
+    if (!description.trim()) {
+      showSnackbar("Please add a description", "error");
+      return;
+    }
+    setUploading(true);
+    setProgress(0);
+    setResult(null);
     try {
-      // No selectedUserToken → server uses session token
-      const result = await orgStoreUploadService.upload(kbFile);
-      setKbResult(result);
-      showSnackbar("File uploaded successfully!", "success");
-    } catch (err: any) {
-      showSnackbar(
-        err?.response?.data?.message || err?.message || "Upload failed",
-        "error"
+      const uploaded = await orgStoreUploadService.upload(
+        file,
+        {
+          description: description.trim(),
+          orgId: selectedOrg?.identifier,
+          orgName: selectedOrg?.orgName,
+        },
+        setProgress
       );
-    } finally {
-      setKbUploading(false);
-    }
-  };
-
-  // ─── Org search (reuses existing organisationService) ─────────────────────
-
-  const searchOrganisations = useCallback(async (query: string) => {
-    if (!query || query.length < 2) return;
-    setOrgLoading(true);
-    try {
-      const res = await organisationService.fetchOrganisationsData({
-        request: {
-          filters: { isRootOrg: false },
-          query,
-          limit: 20,
-          offset: 0,
-        },
-      });
-      const list: OrgOption[] = (
-        res?.result?.response?.content || []
-      ).map((o: any) => ({
-        identifier: o.identifier || o.id,
-        orgName: o.orgName || o.name || o.identifier,
-        channel: o.channel,
-      }));
-      setOrgOptions(list);
-    } catch {
-      showSnackbar("Failed to search organisations", "error");
-    } finally {
-      setOrgLoading(false);
-    }
-  }, []);
-
-  // ─── Fetch MDO users (reuses existing usersService) ───────────────────────
-
-  const fetchMdoUsers = async (orgId: string) => {
-    setUsersLoading(true);
-    setMdoUsers([]);
-    setSelectedUser(null);
-    setSelectedUserToken("");
-    try {
-      const res = await usersService.getUsers({
-        request: {
-          filters: {
-            "organisations.organisationId": orgId,
-            "organisations.roles": ["MDO_LEADER", "MDO_ADMIN"],
-          },
-          fields: [
-            "userId",
-            "userName",
-            "firstName",
-            "lastName",
-            "email",
-            "organisations",
-          ],
-          limit: 100,
-          offset: 0,
-        },
-      });
-      const users: MdoUser[] = (
-        res?.result?.response?.content || []
-      ).map((u: any) => ({
-        userId: u.userId || u.id,
-        firstName: u.firstName,
-        lastName: u.lastName,
-        userName: u.userName,
-        email: u.email,
-      }));
-      setMdoUsers(users);
-      if (users.length === 0) {
+      setResult(uploaded);
+      setDescription("");
+      setExisting([]);
+      if (uploaded?.warning) {
+        showSnackbar(uploaded.warning, "error");
+      } else {
         showSnackbar(
-          "No MDO Leader / MDO Admin users found for this organisation",
-          "info"
+          selectedOrg
+            ? `File uploaded successfully for ${selectedOrg.orgName}!`
+            : "File uploaded successfully!",
+          "success"
         );
       }
-    } catch {
-      showSnackbar("Failed to fetch users for organisation", "error");
-    } finally {
-      setUsersLoading(false);
-    }
-  };
-
-  // ─── Select user → fetch token ────────────────────────────────────────────
-
-  const handleSelectUser = async (user: MdoUser) => {
-    setSelectedUser(user);
-    setSelectedUserToken("");
-    setTokenLoading(true);
-    try {
-      const res = await orgStoreUploadService.getTokenForUser(user.userId);
-      setSelectedUserToken(res?.token || "");
-      if (!res?.token) {
-        showSnackbar("Could not retrieve token for selected user.", "info");
-      }
-    } catch {
-      showSnackbar("Could not retrieve token for selected user.", "error");
-    } finally {
-      setTokenLoading(false);
-    }
-  };
-
-  // ─── Other Org Upload ─────────────────────────────────────────────────────
-
-  const handleOtherUpload = async () => {
-    if (!otherFile) {
-      showSnackbar("Please select a file first", "error");
-      return;
-    }
-    if (!selectedUser || !selectedUserToken) {
-      showSnackbar("Please select an MDO user first", "error");
-      return;
-    }
-    setOtherUploading(true);
-    setOtherResult(null);
-    try {
-      const result = await orgStoreUploadService.upload(
-        otherFile,
-        selectedUserToken
-      );
-      setOtherResult(result);
-      showSnackbar(
-        `File uploaded successfully for ${selectedOrg?.orgName}!`,
-        "success"
-      );
     } catch (err: any) {
       showSnackbar(
         err?.response?.data?.message || err?.message || "Upload failed",
         "error"
       );
     } finally {
-      setOtherUploading(false);
+      setUploading(false);
+      setAssetsRefreshKey((k) => k + 1);
     }
   };
 
@@ -482,345 +400,99 @@ export const OrgStoreUpload: React.FC = () => {
         Org Store Upload
       </Typography>
       <Typography variant="body2" color="text.secondary" sx={{ mb: 3 }}>
-        Upload assets to the organisation store. Use the <b>KB Org</b> tab to
-        upload with your own session, or the <b>Other Org</b> tab to upload on
-        behalf of an MDO Leader / MDO Admin of another organisation.
+        {OTHER_ORG_UPLOAD_ENABLED
+          ? "Upload assets to the organisation store, under your own organisation or under one you choose."
+          : "Upload assets to the organisation store, under your own organisation."}
       </Typography>
 
+      <AssetLibrary refreshKey={assetsRefreshKey} />
+
       <Card elevation={2}>
-        <CardContent sx={{ p: 0 }}>
-          <Tabs
-            value={activeTab}
-            onChange={(_, v) => setActiveTab(v)}
-            sx={{ borderBottom: 1, borderColor: "divider", px: 2 }}
-          >
-            <Tab label="KB Org" />
-            <Tab label="Other Org" />
-          </Tabs>
+        <CardContent sx={{ p: 3 }}>
+          <Typography variant="subtitle1" fontWeight={500} gutterBottom>
+            Upload Asset
+          </Typography>
+          {OTHER_ORG_UPLOAD_ENABLED && (
+            <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+              Leave the organisation empty to store the file under your own
+              organisation. For another organisation, the file is uploaded on
+              behalf of one of its active users, so it is stored
+              under that organisation.
+            </Typography>
+          )}
 
-          {/* ── KB Org Tab ── */}
-          <TabPanel value={activeTab} index={0}>
-            <Box sx={{ px: 3, pb: 3 }}>
-              <Typography variant="subtitle1" fontWeight={500} gutterBottom>
-                Upload Asset — KB Org
-              </Typography>
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                sx={{ mb: 2 }}
-              >
-                The upload uses your current session token.
-              </Typography>
+          {!canWrite && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              You have read-only access to Org Store Upload. Ask an administrator
+              for write access to upload files.
+            </Alert>
+          )}
 
-              <FilePicker
-                file={kbFile}
-                previewUrl={kbPreview}
-                onFileSelect={handleKbFileSelect}
-                onClear={() => {
-                  setKbFile(null);
-                  setKbPreview(null);
-                  setKbResult(null);
+          {canWrite && !OTHER_ORG_UPLOAD_ENABLED && (
+            <Alert severity="info" sx={{ mb: 2 }}>
+              Files are uploaded under the organisation of the logged-in user
+              {user?.name ? ` (${user.name})` : ""}. The file link will contain
+              that organisation's ID. Uploading for another organisation is not
+              available yet.
+            </Alert>
+          )}
+
+          {OTHER_ORG_UPLOAD_ENABLED && (
+            <Box sx={{ mb: 2 }}>
+              <OrgPicker
+                value={selectedOrg}
+                disabled={!canWrite || uploading}
+                onChange={(org) => {
+                  setSelectedOrg(org);
+                  setResult(null);
                 }}
+                onError={(message) => showSnackbar(message, "error")}
               />
-
-              <Box
-                sx={{ mt: 3, display: "flex", alignItems: "center", gap: 2 }}
-              >
-                <Button
-                  variant="contained"
-                  startIcon={
-                    kbUploading ? (
-                      <CircularProgress size={18} color="inherit" />
-                    ) : (
-                      <CloudUploadIcon />
-                    )
-                  }
-                  disabled={!kbFile || kbUploading}
-                  onClick={handleKbUpload}
-                >
-                  {kbUploading ? "Uploading…" : "Upload"}
-                </Button>
-              </Box>
-
-              {kbResult && <UploadResultDisplay result={kbResult} />}
             </Box>
-          </TabPanel>
+          )}
 
-          {/* ── Other Org Tab ── */}
-          <TabPanel value={activeTab} index={1}>
-            <Box sx={{ px: 3, pb: 3 }}>
-              <Typography variant="subtitle1" fontWeight={500} gutterBottom>
-                Upload Asset — Other Org
-              </Typography>
-              <Typography
-                variant="body2"
-                color="text.secondary"
-                sx={{ mb: 3 }}
-              >
-                Search for an organisation, pick an MDO Leader / MDO Admin,
-                then upload the asset on their behalf.
-              </Typography>
+          <FilePicker
+            file={file}
+            previewUrl={preview}
+            disabled={!canWrite || uploading}
+            onFileSelect={handleFileSelect}
+            onClear={clearFile}
+          />
 
-              <Grid container spacing={3}>
-                {/* Step 1: Select organisation */}
-                <Grid item xs={12} md={6}>
-                  <Paper variant="outlined" sx={{ p: 2 }}>
-                    <Typography
-                      variant="subtitle2"
-                      sx={{
-                        mb: 2,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 1,
-                      }}
-                    >
-                      <StepBadge step={1} active />
-                      Select Organisation
-                    </Typography>
+          <ExistingAssetNotice assets={existing} />
 
-                    <Autocomplete
-                      options={orgOptions}
-                      loading={orgLoading}
-                      getOptionLabel={(o) => o.orgName}
-                      isOptionEqualToValue={(a, b) =>
-                        a.identifier === b.identifier
-                      }
-                      inputValue={orgSearch}
-                      onInputChange={(_, val) => {
-                        setOrgSearch(val);
-                        searchOrganisations(val);
-                      }}
-                      onChange={(_, val) => {
-                        setSelectedOrg(val);
-                        if (val) fetchMdoUsers(val.identifier);
-                        else {
-                          setMdoUsers([]);
-                          setSelectedUser(null);
-                          setSelectedUserToken("");
-                        }
-                      }}
-                      renderInput={(params) => (
-                        <TextField
-                          {...params}
-                          label="Search organisation"
-                          size="small"
-                          InputProps={{
-                            ...params.InputProps,
-                            startAdornment: (
-                              <>
-                                <SearchIcon
-                                  fontSize="small"
-                                  sx={{ mr: 0.5, color: "text.secondary" }}
-                                />
-                                {params.InputProps.startAdornment}
-                              </>
-                            ),
-                            endAdornment: (
-                              <>
-                                {orgLoading ? (
-                                  <CircularProgress size={16} />
-                                ) : null}
-                                {params.InputProps.endAdornment}
-                              </>
-                            ),
-                          }}
-                        />
-                      )}
-                    />
+          <DescriptionField
+            value={description}
+            onChange={setDescription}
+            disabled={!canWrite || uploading}
+          />
 
-                    {selectedOrg && (
-                      <Alert severity="success" sx={{ mt: 1 }} icon={false}>
-                        <strong>Selected:</strong> {selectedOrg.orgName}
-                      </Alert>
-                    )}
-                  </Paper>
-                </Grid>
+          <Box sx={{ mt: 3, display: "flex", alignItems: "center", gap: 2 }}>
+            <Button
+              variant="contained"
+              startIcon={
+                uploading ? (
+                  <CircularProgress size={18} color="inherit" />
+                ) : (
+                  <CloudUploadIcon />
+                )
+              }
+              disabled={!canWrite || !file || !description.trim() || uploading}
+              onClick={handleUpload}
+            >
+              {uploading ? "Uploading…" : "Upload"}
+            </Button>
+          </Box>
 
-                {/* Step 2: Select MDO user */}
-                <Grid item xs={12} md={6}>
-                  <Paper variant="outlined" sx={{ p: 2, minHeight: 140 }}>
-                    <Typography
-                      variant="subtitle2"
-                      sx={{
-                        mb: 2,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 1,
-                      }}
-                    >
-                      <StepBadge step={2} active={!!selectedOrg} />
-                      Select MDO Leader / MDO Admin
-                    </Typography>
+          {uploading && <UploadProgress percent={progress} />}
 
-                    {!selectedOrg && (
-                      <Typography variant="body2" color="text.secondary">
-                        Search an organisation first.
-                      </Typography>
-                    )}
-
-                    {selectedOrg && usersLoading && <LinearProgress />}
-
-                    {selectedOrg &&
-                      !usersLoading &&
-                      mdoUsers.length === 0 && (
-                        <Typography variant="body2" color="text.secondary">
-                          No MDO Leader / MDO Admin found.
-                        </Typography>
-                      )}
-
-                    {mdoUsers.length > 0 && (
-                      <List dense disablePadding sx={{ maxHeight: 250, overflow: "auto" }}>
-                        {mdoUsers.map((user) => {
-                          const isSelected =
-                            selectedUser?.userId === user.userId;
-                          return (
-                            <ListItemButton
-                              key={user.userId}
-                              selected={isSelected}
-                              onClick={() => handleSelectUser(user)}
-                              sx={{
-                                borderRadius: 1,
-                                mb: 0.5,
-                                border: isSelected
-                                  ? "1px solid"
-                                  : "1px solid transparent",
-                                borderColor: isSelected
-                                  ? "primary.main"
-                                  : "transparent",
-                              }}
-                            >
-                              <ListItemAvatar>
-                                <Avatar sx={{ width: 32, height: 32 }}>
-                                  <PersonIcon fontSize="small" />
-                                </Avatar>
-                              </ListItemAvatar>
-                              <ListItemText
-                                primary={
-                                  `${user.firstName || ""} ${user.lastName || ""}`.trim() ||
-                                  user.userName
-                                }
-                                secondary={user.email || user.userName}
-                                primaryTypographyProps={{ variant: "body2" }}
-                                secondaryTypographyProps={{
-                                  variant: "caption",
-                                }}
-                              />
-                              {isSelected && (
-                                <CheckCircleOutlineIcon
-                                  fontSize="small"
-                                  color="primary"
-                                />
-                              )}
-                            </ListItemButton>
-                          );
-                        })}
-                      </List>
-                    )}
-
-                    {tokenLoading && (
-                      <Box
-                        sx={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 1,
-                          mt: 1,
-                        }}
-                      >
-                        <CircularProgress size={14} />
-                        <Typography variant="caption" color="text.secondary">
-                          Fetching user token…
-                        </Typography>
-                      </Box>
-                    )}
-
-                    {selectedUser && selectedUserToken && !tokenLoading && (
-                      <Alert severity="success" sx={{ mt: 1 }} icon={false}>
-                        <strong>Token ready</strong> for{" "}
-                        {selectedUser.firstName || selectedUser.userName}
-                      </Alert>
-                    )}
-                  </Paper>
-                </Grid>
-
-                {/* Step 3: Upload */}
-                <Grid item xs={12}>
-                  <Paper variant="outlined" sx={{ p: 2 }}>
-                    <Typography
-                      variant="subtitle2"
-                      sx={{
-                        mb: 2,
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 1,
-                      }}
-                    >
-                      <StepBadge
-                        step={3}
-                        active={!!(selectedUser && selectedUserToken)}
-                      />
-                      Upload Asset
-                    </Typography>
-
-                    {!(selectedUser && selectedUserToken) && (
-                      <Typography variant="body2" color="text.secondary">
-                        Select an organisation and an MDO user first.
-                      </Typography>
-                    )}
-
-                    {selectedUser && selectedUserToken && (
-                      <>
-                        <FilePicker
-                          file={otherFile}
-                          previewUrl={otherPreview}
-                          onFileSelect={handleOtherFileSelect}
-                          onClear={() => {
-                            setOtherFile(null);
-                            setOtherPreview(null);
-                            setOtherResult(null);
-                          }}
-                        />
-
-                        <Box
-                          sx={{
-                            mt: 2,
-                            display: "flex",
-                            alignItems: "center",
-                            gap: 2,
-                          }}
-                        >
-                          <Button
-                            variant="contained"
-                            startIcon={
-                              otherUploading ? (
-                                <CircularProgress size={18} color="inherit" />
-                              ) : (
-                                <CloudUploadIcon />
-                              )
-                            }
-                            disabled={
-                              !otherFile ||
-                              otherUploading ||
-                              !selectedUserToken
-                            }
-                            onClick={handleOtherUpload}
-                          >
-                            {otherUploading ? "Uploading…" : "Upload"}
-                          </Button>
-                        </Box>
-
-                        {otherResult && (
-                          <UploadResultDisplay
-                            result={otherResult}
-                            label={`Upload successful for ${selectedOrg?.orgName}!`}
-                          />
-                        )}
-                      </>
-                    )}
-                  </Paper>
-                </Grid>
-              </Grid>
-            </Box>
-          </TabPanel>
+          {result && (
+            <UploadResultDisplay
+              result={result}
+              fileName={file?.name}
+              mimeType={file?.type}
+            />
+          )}
         </CardContent>
       </Card>
 
