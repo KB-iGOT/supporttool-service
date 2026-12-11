@@ -43,6 +43,7 @@ import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import Autocomplete from '@mui/material/Autocomplete';
 import Editor from '@monaco-editor/react';
 import { usersService } from '../../../services/users.service';
+import { contentsService } from '../../../services/contents.service';
 import { CourseCertificateActions } from '../../common-components/CourseCertificateActions';
 
 // ------- Types -------
@@ -185,6 +186,28 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ plan, index, userId, on
   const [enrollmentMap, setEnrollmentMap] = useState<Record<string, any>>({});
   const [enrollLoading, setEnrollLoading] = useState(false);
   const [statusFilter, setStatusFilter] = useState<EnrollStatus | 'all'>('all');
+  // identifier -> course name, looked up because the plan API only returns identifiers
+  const [nameMap, setNameMap] = useState<Record<string, string>>({});
+
+  const fetchCourseNames = async (courseIds: string[]) => {
+    try {
+      const response = await contentsService.getContent({
+        request: {
+          filters: { identifier: courseIds, status: ['Live', 'Retired'] },
+          fields: ['name', 'identifier'],
+          limit: courseIds.length,
+        },
+      });
+      const items: any[] = [...(response?.result?.content || []), ...(response?.result?.QuestionSet || [])];
+      const map: Record<string, string> = {};
+      items.forEach((item) => {
+        if (item.identifier && item.name) map[item.identifier] = item.name;
+      });
+      setNameMap(map);
+    } catch (err) {
+      console.error('Failed to fetch course names', err);
+    }
+  };
 
   const handleToggle = async () => {
     const next = !open;
@@ -193,6 +216,7 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ plan, index, userId, on
       setEnrollLoading(true);
       try {
         const courseIds = plan.contentList.map((c) => c.identifier).filter(Boolean) as string[];
+        if (Object.keys(nameMap).length === 0) fetchCourseNames(courseIds);
         const response = await usersService.getEnrollmentDetails(userId, courseIds);
         const courses: any[] = response?.result?.courses || [];
         const map: Record<string, any> = {};
@@ -372,8 +396,9 @@ const CollapsibleRow: React.FC<CollapsibleRowProps> = ({ plan, index, userId, on
                   const enrollStatus = getEnrollStatus(enroll?.status);
                   const statusConf = STATUS_CONFIG[enrollStatus];
                   const progress: number = enroll?.completionPercentage ?? 0;
-                  // v4 dictionary contentList only has identifier + mandatory; fall back to enrollment name
-                  const contentName: string = content.name || enroll?.courseName || enroll?.content?.name || '';
+                  // v4 dictionary contentList only has identifier + mandatory; use looked-up name, then enrollment name
+                  const contentName: string =
+                    content.name || nameMap[content.identifier || ''] || enroll?.courseName || enroll?.content?.name || '';
 
                   return (
                     <Card
